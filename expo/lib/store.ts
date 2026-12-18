@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSyncExternalStore } from "react";
 
 import { DEFAULT_TARGET_LUFS } from "./dsp/pipeline";
+import { fa } from "./fa";
 import { listTakeIds, removeTake } from "./files";
 
 export interface Take {
@@ -97,7 +98,7 @@ export function newTakeId(): string {
 
 export function addTake(take: Omit<Take, "title">): Take {
   const counter = state.counter + 1;
-  const full: Take = { ...take, title: `برداشت ${counter}` };
+  const full: Take = { ...take, title: `برداشت ${fa(counter)}` };
   set({ takes: [full, ...state.takes], counter });
   return full;
 }

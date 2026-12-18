@@ -71,7 +71,7 @@ async function startTake({ beat, monitorGain, onLevel }: TakeOptions): Promise<T
   if (beat) {
     context = new A.AudioContext({ sampleRate: SAMPLE_RATE });
     const buffer = context.createBuffer(beat.channels.length, beat.channels[0].length, beat.sampleRate);
-    beat.channels.forEach((channel, c) => buffer.copyToChannel(channel, c));
+    beat.channels.forEach((channel, c) => buffer.copyToChannel(new Float32Array(channel), c));
     const gain = context.createGain();
     gain.gain.value = monitorGain;
     source = context.createBufferSource();
@@ -110,7 +110,7 @@ function createPlayer(tracks: Decoded[], onEnded: () => void): Player {
   const context = new A.AudioContext({ sampleRate: SAMPLE_RATE });
   const buffers = tracks.map((track) => {
     const buffer = context.createBuffer(track.channels.length, track.channels[0].length, track.sampleRate);
-    track.channels.forEach((channel, c) => buffer.copyToChannel(channel, c));
+    track.channels.forEach((channel, c) => buffer.copyToChannel(new Float32Array(channel), c));
     return buffer;
   });
   let source: ReturnType<typeof context.createBufferSource> | null = null;

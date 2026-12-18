@@ -4,10 +4,12 @@ const DIGITS = "۰۱۲۳۴۵۶۷۸۹";
 
 /** Persian digits, with the Persian decimal mark. */
 export function fa(value: number | string): string {
-  return String(value)
+  const text = String(value)
     .replace(/\d/g, (d) => DIGITS[Number(d)])
     .replace(/\./g, "٫")
     .replace(/-/g, "−");
+  // A negative number keeps its sign in front inside right-to-left text.
+  return text.includes("−") ? `\u2066${text}\u2069` : text;
 }
 
 export function clock(seconds: number): string {

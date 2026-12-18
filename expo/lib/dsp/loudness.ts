@@ -185,16 +185,16 @@ export async function master(
 ): Promise<{ lufs: number; truePeakDb: number }> {
   let lufs = integratedLufs(channels, sampleRate);
   if (!Number.isFinite(lufs)) return { lufs, truePeakDb: -Infinity };
-  for (let round = 0; round < 3; round++) {
+  for (let round = 0; round < 4; round++) {
     const delta = targetLufs - lufs;
-    if (round > 0 && Math.abs(delta) < 0.3) break;
+    if (round > 0 && Math.abs(delta) < 0.2) break;
     const gain = Math.pow(10, Math.min(delta, 40) / 20);
     for (const c of channels) for (let i = 0; i < c.length; i++) c[i] *= gain;
-    onProgress?.(0.1 + round * 0.3);
+    onProgress?.(0.1 + round * 0.22);
     await breathe();
     await limit(channels, sampleRate, ceilingDb);
     lufs = integratedLufs(channels, sampleRate);
-    onProgress?.(0.35 + round * 0.3);
+    onProgress?.(0.3 + round * 0.22);
     await breathe();
   }
   onProgress?.(1);

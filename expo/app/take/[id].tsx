@@ -193,7 +193,7 @@ export default function TakeScreen() {
             height={132}
             gap={2}
             color={ink}
-            restColor={colors.secondary}
+            restColor={`${ink}4d`}
             progress={duration > 0 ? position / duration : 0}
             onSeek={state === "ready" ? seek : undefined}
             accessibilityLabel="موج صدا؛ برای رفتن به یک لحظه لمس کنید"
