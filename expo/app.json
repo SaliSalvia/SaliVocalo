@@ -1,13 +1,17 @@
 {
   "expo": {
-    "name": "Untitled",
+    "name": "SalviaVocalo",
     "slug": "p42ed874fae3c4a8ebba84e39c019d4b6",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "dark",
     "scheme": "p42ed874fae3c4a8ebba84e39c019d4b6",
-    "platforms": ["ios", "android", "web"],
+    "platforms": [
+      "ios",
+      "android",
+      "web"
+    ],
     "ios": {
       "supportsTablet": false,
       "requireFullScreen": true,
@@ -24,10 +28,27 @@
       "expo-status-bar",
       "expo-web-browser",
       "expo-image",
-      "expo-font"
+      "expo-font",
+      "expo-sharing",
+      [
+        "react-native-audio-api",
+        {
+          "iosMicrophonePermission": "SalviaVocalo صدای شما را برای ساخت برداشت ضبط می‌کند. صدا فقط روی همین دستگاه می‌ماند.",
+          "iosBackgroundMode": false,
+          "androidPermissions": [
+            "android.permission.RECORD_AUDIO"
+          ],
+          "androidForegroundService": false,
+          "enableFFmpeg": true
+        }
+      ]
     ],
     "android": {
-      "package": "app.p42ed874fae3c4a8ebba84e39c019d4b6"
-    }
+      "package": "app.p42ed874fae3c4a8ebba84e39c019d4b6",
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "backgroundColor": "#0a0a0a"
   }
 }
