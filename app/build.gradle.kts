@@ -27,11 +27,19 @@ android {
         }
         create("release") {
             val keystorePath = System.getenv("KEYSTORE_PATH")
-            if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
+            val ksPassword = System.getenv("KEYSTORE_PASSWORD")
+            val kAlias = System.getenv("KEY_ALIAS")
+            val kPassword = System.getenv("KEY_PASSWORD")
+            if (!keystorePath.isNullOrBlank() &&
+                file(keystorePath).exists() &&
+                !ksPassword.isNullOrBlank() &&
+                !kAlias.isNullOrBlank() &&
+                !kPassword.isNullOrBlank()
+            ) {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
-                keyAlias = System.getenv("KEY_ALIAS") ?: ""
-                keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+                storePassword = ksPassword
+                keyAlias = kAlias
+                keyPassword = kPassword
             } else {
                 storeFile = file("${rootDir}/debug.keystore")
                 storePassword = "android"

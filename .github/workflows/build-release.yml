@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - master
     tags:
       - "v*"
   workflow_dispatch:
@@ -30,49 +31,68 @@ jobs:
 
       - name: Install Android SDK components
         run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Setup Gradle
+      - name: Setup Gradle caching
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.3.1"
 
-      - name: Decode release keystore (optional)
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Prepare signing keystore
         id: keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release.keystore"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release.keystore"
             echo "path=${{ runner.temp }}/release.keystore" >> "$GITHUB_OUTPUT"
-          elif [ -f "debug.keystore" ]; then
-            echo "path=${GITHUB_WORKSPACE}/debug.keystore" >> "$GITHUB_OUTPUT"
+            echo "store_password=$KEYSTORE_PASSWORD" >> "$GITHUB_OUTPUT"
+            echo "key_alias=$KEY_ALIAS" >> "$GITHUB_OUTPUT"
+            echo "key_password=$KEY_PASSWORD" >> "$GITHUB_OUTPUT"
+            echo "Using custom release keystore from GitHub Secrets."
           else
-            keytool -genkeypair -v \
-              -keystore "${{ runner.temp }}/fallback-release.keystore" \
-              -storepass android -keypass android \
-              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=SalviaVocalo,O=Local,C=IR"
-            echo "path=${{ runner.temp }}/fallback-release.keystore" >> "$GITHUB_OUTPUT"
+            # Keep debug.keystore present so both debug tests and fallback release signing share one stable signature.
+            if [ ! -f "${GITHUB_WORKSPACE}/debug.keystore" ]; then
+              if [ -f "${GITHUB_WORKSPACE}/debug.keystore.base64" ]; then
+                tr -d '\r\n' < "${GITHUB_WORKSPACE}/debug.keystore.base64" | base64 --decode > "${GITHUB_WORKSPACE}/debug.keystore"
+                echo "Decoded persistent debug.keystore from debug.keystore.base64."
+              else
+                keytool -genkeypair -noprompt \
+                  -keystore "${GITHUB_WORKSPACE}/debug.keystore" \
+                  -storepass android -keypass android \
+                  -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+                  -dname "CN=SalviaVocalo,O=Local,C=IR"
+                echo "Generated fallback keystore."
+              fi
+            fi
+            echo "path=${GITHUB_WORKSPACE}/debug.keystore" >> "$GITHUB_OUTPUT"
+            echo "store_password=android" >> "$GITHUB_OUTPUT"
+            echo "key_alias=androiddebugkey" >> "$GITHUB_OUTPUT"
+            echo "key_password=android" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Run DSP Unit Tests
-        run: gradle --no-daemon :app:testDebugUnitTest
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
 
       - name: Build Signed Release APK
         env:
           KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle --no-daemon :app:assembleRelease
+          KEYSTORE_PASSWORD: ${{ steps.keystore.outputs.store_password }}
+          KEY_ALIAS: ${{ steps.keystore.outputs.key_alias }}
+          KEY_PASSWORD: ${{ steps.keystore.outputs.key_password }}
+        run: ./gradlew --no-daemon :app:assembleRelease
 
       - name: Stage Release APK
         run: |
           cp app/build/outputs/apk/release/app-release.apk SalviaVocalo-release.apk
           ls -lh SalviaVocalo-release.apk
 
-      - name: Upload APK Artifact
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: SalviaVocalo-release-apk
@@ -84,6 +104,7 @@ jobs:
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
           name: "SalviaVocalo Release"
+          make_latest: "true"
           body: |
             نسخهٔ نهایی آفلاین **SalviaVocalo** (بدون نیاز به هیچ دانلودی پس از نصب):
             - حالت پلاس داخلی (فیلتر نشتی ۱۲ تپ، نویزگیر وینر، زنجیرهٔ ووکال حرفه‌ای، ریورب پلیت استریو، داکینگ پویای بیت، عرض استریو و گلو کمپرسور مستر)

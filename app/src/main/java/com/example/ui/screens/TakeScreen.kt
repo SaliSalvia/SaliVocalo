@@ -174,41 +174,7 @@ fun TakeScreen(
                     onBack = onBack,
                 )
                 if (store.ready) {
-                    if (take.qualityMode == QualityMode.PLUS || take.segments.size > 1) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (take.qualityMode == QualityMode.PLUS) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(StudioRadius.Control))
-                                .background(StudioColors.Clean.copy(alpha = 0.2f))
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.studio_badge_plus),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = StudioColors.CleanInk,
-                            )
-                        }
-                    }
-                    if (take.segments.size > 1) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(StudioRadius.Control))
-                                .background(MaterialTheme.colorScheme.surface)
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.studio_segments_count_format, fa(take.segments.size)),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(32.dp))
                     Text(
                         text = stringResource(R.string.take_missing_record),
                         style = MaterialTheme.typography.bodyMedium,
@@ -309,7 +275,41 @@ fun TakeScreen(
                 },
             )
 
-            Spacer(modifier = Modifier.height(32.dp))
+            if (take.qualityMode == QualityMode.PLUS || take.segments.size > 1) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (take.qualityMode == QualityMode.PLUS) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(StudioRadius.Control))
+                                .background(StudioColors.Clean.copy(alpha = 0.2f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.studio_badge_plus),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = StudioColors.CleanInk,
+                            )
+                        }
+                    }
+                    if (take.segments.size > 1) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(StudioRadius.Control))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.studio_segments_count_format, fa(take.segments.size)),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
             SegmentedTrack(
                 options = listOf(
                     stringResource(R.string.take_after) to TakeTrack.AFTER,
