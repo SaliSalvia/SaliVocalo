@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -92,6 +93,9 @@ import com.example.util.clock
 import com.example.util.fa
 import com.example.util.faOneDecimal
 import com.example.viewmodel.StudioViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 private enum class RecordPhase {
@@ -111,6 +115,9 @@ private data class SelectedBeat(
     val file: PickedAudioFile,
     val decoded: PcmAudio,
 )
+
+/** Outlives the composition so stopping the microphone still runs when the screen is disposed. */
+private val CleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 @Composable
 fun RecordScreen(
@@ -153,6 +160,9 @@ fun RecordScreen(
     val startErrorMsg = stringResource(R.string.record_start_error)
     val shortErrorMsg = stringResource(R.string.record_too_short)
     val saveErrorMsg = stringResource(R.string.record_save_error)
+    val loadErrorMsg = stringResource(R.string.record_load_error)
+    val segLabel: (Int) -> String = { n -> context.getString(R.string.record_seg_label_format, fa(n)) }
+    val committedRef = remember { booleanArrayOf(false) }
 
     val preRollSec = store.settings.preRollSec
 
@@ -162,15 +172,29 @@ fun RecordScreen(
         previewKey = null
     }
 
-    // Load existing take into multi-segment editor when coming from TakeScreen.
-    LaunchedEffect(editTakeId) {
-        if (editTakeId == null) {
-            loadingExisting = false
-            return@LaunchedEffect
+    fun persistDraft() {
+        // Only brand-new takes use the draft slot; editing an existing take never overwrites it.
+        if (editTakeId != null) return
+        val draftBeat = beat
+        val draftLyrics = lyrics
+        val draftSegments = segments
+        scope.launch {
+            try {
+                viewModel.saveDraft(draftLyrics, draftBeat?.file, draftSegments)
+            } catch (_: Exception) {
+            }
         }
+    }
+
+    // Load an existing take for editing, or restore an interrupted unsaved session.
+    LaunchedEffect(editTakeId) {
         loadingExisting = true
         try {
-            val loaded = viewModel.loadTakeForSegmentEditing(editTakeId)
+            val loaded = if (editTakeId != null) {
+                viewModel.loadTakeForSegmentEditing(editTakeId)
+            } else {
+                viewModel.loadDraftForEditing()
+            }
             if (loaded != null) {
                 if (loaded.beatFile != null && loaded.beatDecoded != null) {
                     beat = SelectedBeat(loaded.beatFile, loaded.beatDecoded)
@@ -181,7 +205,7 @@ fun RecordScreen(
                 segmentAudio.putAll(loaded.segmentAudio)
             }
         } catch (_: Exception) {
-            errorNote = openErrorMsg
+            if (editTakeId != null) errorNote = loadErrorMsg
         } finally {
             loadingExisting = false
         }
@@ -199,13 +223,24 @@ fun RecordScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            // rememberCoroutineScope is already cancelled here, so cleanup runs on its own scope.
             stopPreview()
             val active = session
             session = null
-            if (active != null) {
-                scope.launch {
+            val draftBeat = beat
+            val draftLyrics = lyrics
+            val draftSegments = segments
+            val wasCommitted = committedRef[0]
+            CleanupScope.launch {
+                if (active != null) {
                     try {
                         active.stop()
+                    } catch (_: Exception) {
+                    }
+                }
+                if (!wasCommitted && editTakeId == null) {
+                    try {
+                        viewModel.saveDraft(draftLyrics, draftBeat?.file, draftSegments)
                     } catch (_: Exception) {
                     }
                 }
@@ -225,6 +260,7 @@ fun RecordScreen(
                 val result = viewModel.readPickedBeat(uri)
                 if (result != null) {
                     beat = SelectedBeat(file = result.first, decoded = result.second)
+                    persistDraft()
                 }
             } catch (_: Exception) {
                 errorNote = openErrorMsg
@@ -287,7 +323,7 @@ fun RecordScreen(
                     val nextNum = segments.size + 1
                     val newSeg = VocalSegment(
                         id = segId,
-                        label = "تکه ${fa(nextNum)}",
+                        label = segLabel(nextNum),
                         startSample = punchIn,
                         durationSamples = result.vocal.size,
                         fileName = fileName,
@@ -300,6 +336,7 @@ fun RecordScreen(
                 preRollLeftSec = 0.0
                 levels = List(METER_BARS) { 0f }
                 phase = RecordPhase.IDLE
+                persistDraft()
             } catch (_: Exception) {
                 phase = RecordPhase.IDLE
                 reRecordTarget = null
@@ -310,6 +347,7 @@ fun RecordScreen(
 
     fun beginSession(target: VocalSegment?) {
         stopPreview()
+        persistDraft()
         errorNote = null
         activeStopHandled = false
         reRecordTarget = target
@@ -428,7 +466,7 @@ fun RecordScreen(
         }
         val audio = segmentAudio[seg.id] ?: return
         stopPreview()
-        val mix = viewModel.buildPreviewMix(beat?.decoded, audio, startSample = seg.startSample)
+        val mix = viewModel.buildPreviewMix(beat?.decoded, audio, startSample = seg.startSample, lengthSamples = audio.size)
         val p = viewModel.createDualPlayer(listOf(mix)) {
             previewKey = null
         }
@@ -442,8 +480,9 @@ fun RecordScreen(
         segmentAudio.remove(seg.id)
         val kept = segments.filter { it.id != seg.id }
             .sortedBy { it.startSample }
-            .mapIndexed { idx, s -> s.copy(label = "تکه ${fa(idx + 1)}") }
+            .mapIndexed { idx, s -> s.copy(label = segLabel(idx + 1)) }
         segments = kept
+        persistDraft()
     }
 
     fun finishAndProcessAll() {
@@ -451,6 +490,7 @@ fun RecordScreen(
         stopPreview()
         errorNote = null
         phase = RecordPhase.SAVING
+        committedRef[0] = true
         scope.launch {
             try {
                 val id = viewModel.commitMultiSegmentTake(
@@ -463,11 +503,30 @@ fun RecordScreen(
                 )
                 onRecorded(id)
             } catch (_: Exception) {
+                committedRef[0] = false
                 phase = RecordPhase.IDLE
                 errorNote = saveErrorMsg
             }
         }
     }
+
+    fun leaveScreen() {
+        stopPreview()
+        val active = session
+        session = null
+        activeStopHandled = true
+        if (active != null) {
+            CleanupScope.launch {
+                try {
+                    active.stop()
+                } catch (_: Exception) {
+                }
+            }
+        }
+        onBack()
+    }
+
+    BackHandler { leaveScreen() }
 
     val isPreRoll = phase == RecordPhase.PREROLL
     val isRecording = phase == RecordPhase.RECORDING
@@ -491,10 +550,7 @@ fun RecordScreen(
         ) {
             ScreenTopBar(
                 title = stringResource(R.string.record_title),
-                onBack = {
-                    stopPreview()
-                    onBack()
-                },
+                onBack = { leaveScreen() },
             )
 
             // Main scrollable workspace: beat picker, always-available Lyrics Teleprompter, pre-roll selector, segments list.
@@ -601,6 +657,7 @@ fun RecordScreen(
                                     ) {
                                         stopPreview()
                                         beat = null
+                                        persistDraft()
                                     }
                                     .padding(horizontal = 16.dp)
                                     .testTag("remove_beat_button"),

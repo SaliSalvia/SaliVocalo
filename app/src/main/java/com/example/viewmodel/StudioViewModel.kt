@@ -4,10 +4,12 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.audio.AudioEngine
 import com.example.audio.DualPlayer
 import com.example.audio.TakeSession
 import com.example.data.AppSettings
+import com.example.data.DraftState
 import com.example.data.PickedAudioFile
 import com.example.data.StoreSnapshot
 import com.example.data.TakeFiles
@@ -25,7 +27,9 @@ import com.example.dsp.encodeWav24
 import com.example.dsp.runPipeline
 import com.example.dsp.stitchVocalSegments
 import com.example.util.fa
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,7 +57,7 @@ private data class AudioHandoff(
     val skipAlignment: Boolean,
 )
 
-/** Loaded multi-segment recording workspace (for editing or re-recording an existing take). */
+/** Loaded multi-segment recording workspace (for editing or re-recording an existing take, or restoring a draft). */
 data class LoadedSession(
     val takeId: String?,
     val beatFile: PickedAudioFile?,
@@ -62,6 +66,14 @@ data class LoadedSession(
     val segments: List<VocalSegment>,
     val segmentAudio: Map<String, FloatArray>,
 )
+
+/**
+ * Multi-segment timelines are anchored to the beat playback clock, so a take with more than one
+ * segment (or one segment that does not start at zero) must skip beat correlation alignment.
+ * Keep this rule in one place so live hand-off and re-processing from disk always agree.
+ */
+private fun timelineAligned(segments: List<VocalSegment>): Boolean =
+    segments.isNotEmpty() && (segments.size > 1 || segments.first().startSample != 0)
 
 /** Shared ViewModel coordinating offline repository, multi-segment punch-in recording, lyrics, and 7-stage Plus/Standard DSP. */
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
@@ -75,6 +87,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private var handoff: AudioHandoff? = null
     private var lastNotifyMs = 0L
+    private var processJob: Job? = null
+    private var processToken: Any? = null
 
     init {
         viewModelScope.launch {
@@ -87,6 +101,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun deleteTake(id: String): () -> Unit = repository.deleteTake(id)
+
+    fun purgeDeletedTake(id: String) = repository.purgeTakeFilesIfAbsent(id)
 
     suspend fun readPickedBeat(uri: Uri): Pair<PickedAudioFile, PcmAudio>? {
         val picked = repository.readPickedAudio(uri) ?: return null
@@ -105,11 +121,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val validSegments = mutableListOf<VocalSegment>()
         if (take.segments.isNotEmpty()) {
             for (seg in take.segments) {
-                val bytes = repository.readFile(takeId, seg.fileName)
-                if (bytes != null) {
-                    audioMap[seg.id] = decodeWav(bytes).channels[0]
-                    validSegments.add(seg)
-                }
+                val bytes = repository.readFile(takeId, seg.fileName) ?: continue
+                val pcm = runCatching { decodeWav(bytes).channels[0] }.getOrNull() ?: continue
+                audioMap[seg.id] = pcm
+                validSegments.add(seg)
             }
         } else {
             // Backward compatibility: older single-chunk take opens as segment 1.
@@ -119,7 +134,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val segId = repository.newSegmentId()
                 val seg = VocalSegment(
                     id = segId,
-                    label = "تکه ${fa(1)}",
+                    label = getApplication<Application>().getString(R.string.record_seg_label_format, fa(1)),
                     startSample = 0,
                     durationSamples = pcm.size,
                     fileName = TakeFiles.segmentFile(segId),
@@ -139,6 +154,39 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             segmentAudio = audioMap,
         )
     }
+
+    /** Restores an interrupted, not-yet-saved recording session (segments, beat and lyrics). */
+    suspend fun loadDraftForEditing(): LoadedSession? = withContext(Dispatchers.IO) {
+        val draft = repository.readDraft() ?: return@withContext null
+        val (meta, beatBytes) = draft
+        val beatFile = if (beatBytes != null && meta.beatName != null) PickedAudioFile(meta.beatName, beatBytes) else null
+        val beatDecoded = if (beatBytes != null) runCatching { audioEngine.decode(beatBytes) }.getOrNull() else null
+        val audioMap = mutableMapOf<String, FloatArray>()
+        val segs = mutableListOf<VocalSegment>()
+        for (seg in meta.segments) {
+            val bytes = repository.readDraftFile(seg.fileName) ?: continue
+            val pcm = runCatching { decodeWav(bytes).channels[0] }.getOrNull() ?: continue
+            audioMap[seg.id] = pcm
+            segs.add(seg)
+        }
+        if (segs.isEmpty() && meta.lyrics.isBlank() && beatFile == null) return@withContext null
+        LoadedSession(
+            takeId = null,
+            beatFile = beatFile,
+            beatDecoded = beatDecoded,
+            lyrics = meta.lyrics,
+            segments = segs,
+            segmentAudio = audioMap,
+        )
+    }
+
+    suspend fun saveDraft(lyrics: String, beatFile: PickedAudioFile?, segments: List<VocalSegment>) =
+        withContext(Dispatchers.IO) {
+            repository.saveDraft(
+                DraftState(lyrics = lyrics, beatName = beatFile?.name, segments = segments),
+                beatFile?.bytes,
+            )
+        }
 
     fun newSegmentId(): String = repository.newSegmentId()
 
@@ -171,8 +219,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    fun buildPreviewMix(beat: PcmAudio?, vocal: FloatArray, startSample: Int = 0): PcmAudio =
-        audioEngine.buildPreviewMix(beat, vocal, startSample)
+    fun buildPreviewMix(beat: PcmAudio?, vocal: FloatArray, startSample: Int = 0, lengthSamples: Int? = null): PcmAudio =
+        audioEngine.buildPreviewMix(beat, vocal, startSample, lengthSamples)
 
     /**
      * Stitches all recorded vocal segments using equal-power crossfades, saves every segment
@@ -202,10 +250,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         repository.writeFile(takeId, TakeFiles.RAW, encodeWav24(arrayOf(stitched), STUDIO_SAMPLE_RATE))
         if (beatFile != null) {
             repository.writeFile(takeId, TakeFiles.BEAT, beatFile.bytes)
+        } else {
+            // The beat was removed while editing: do not leave the old beat file behind.
+            repository.deleteFile(takeId, TakeFiles.BEAT)
         }
 
         val durationSec = stitched.size.toDouble() / STUDIO_SAMPLE_RATE
-        val multiSegmentAligned = segments.size > 1 || segments.firstOrNull()?.startSample != 0
+        val multiSegmentAligned = timelineAligned(segments)
         if (existingTakeId != null && repository.getTake(existingTakeId) != null) {
             repository.updateTake(existingTakeId) { old ->
                 old.copy(
@@ -213,6 +264,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     durationSec = durationSec,
                     beatName = beatFile?.name,
                     expectedLag = 0,
+                    lag = null,
+                    lufs = null,
+                    truePeakDb = null,
+                    peaks = null,
                     lyrics = lyrics,
                     segments = segments,
                     qualityMode = quality,
@@ -248,9 +303,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun processTake(takeId: String) {
-        if (_processState.value.running) return
+        if (_processState.value.running && _processState.value.takeId == takeId) return
         val take = repository.getTake(takeId) ?: return
 
+        // Starting another take replaces any earlier in-flight run instead of deadlocking the new screen.
+        val token = Any()
+        processToken = token
+        processJob?.cancel()
         _processState.value = ProcessUiState(
             takeId = takeId,
             running = true,
@@ -260,13 +319,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         )
         lastNotifyMs = 0L
 
-        viewModelScope.launch(Dispatchers.Default) {
+        processJob = viewModelScope.launch(Dispatchers.Default) {
             try {
                 val localHandoff = handoff
                 val vocal: FloatArray
                 val beat: PcmAudio?
                 val skipAlign: Boolean
                 if (localHandoff?.takeId == takeId) {
+                    handoff = null
                     vocal = localHandoff.vocal
                     beat = localHandoff.beat
                     skipAlign = localHandoff.skipAlignment
@@ -276,9 +336,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     vocal = decodeWav(rawBytes).channels[0]
                     val beatBytes = if (take.beatName != null) repository.readFile(takeId, TakeFiles.BEAT) else null
                     beat = if (beatBytes != null) audioEngine.decode(beatBytes) else null
-                    skipAlign = take.segments.size > 1
+                    skipAlign = timelineAligned(take.segments)
                 }
-                handoff = null
+                if (processToken !== token) return@launch
 
                 val settings = repository.getSettings()
                 val targetLufs = settings.targetLufs
@@ -294,6 +354,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         skipAlignment = skipAlign,
                     ),
                 ) { stage, state, progress ->
+                    if (processToken !== token) return@runPipeline
                     val now = System.currentTimeMillis()
                     if (state != StageState.RUNNING || now - lastNotifyMs >= 80L) {
                         lastNotifyMs = now
@@ -304,8 +365,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
                 }
+                if (processToken !== token) return@launch
 
-                repository.writeFile(takeId, TakeFiles.MASTER, result.wav)
+                repository.writeWav(takeId, TakeFiles.MASTER, result.channels, STUDIO_SAMPLE_RATE)
+                if (processToken !== token) return@launch
                 repository.updateTake(takeId) { old ->
                     old.copy(
                         status = TakeStatus.DONE,
@@ -319,9 +382,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         hasMp3 = false,
                     )
                 }
-                _processState.update { it.copy(running = false, done = true, failed = false) }
+                if (processToken === token) {
+                    _processState.update { it.copy(running = false, done = true, failed = false) }
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
-                _processState.update { it.copy(running = false, failed = true, done = false) }
+                if (processToken === token) {
+                    _processState.update { it.copy(running = false, failed = true, done = false) }
+                }
             }
         }
     }
@@ -343,13 +412,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         takeId: String,
         title: String,
         kind: String,
-        master: PcmAudio?,
         hasMp3: Boolean,
         onMp3Progress: (Float) -> Unit,
     ) {
         if (kind == "mp3" && !hasMp3) {
-            val audio = master ?: throw IllegalStateException("Master missing")
+            // Decode the master only for the moment of encoding instead of holding it in RAM all screen long.
             val mp3Bytes = withContext(Dispatchers.Default) {
+                val masterBytes = repository.readFile(takeId, TakeFiles.MASTER)
+                    ?: throw IllegalStateException("Master missing")
+                val audio = decodeWav(masterBytes)
                 encodeMp3(audio.channels, audio.sampleRate, 320, onMp3Progress)
             }
             repository.writeFile(takeId, TakeFiles.MP3, mp3Bytes)

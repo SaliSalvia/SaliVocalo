@@ -50,6 +50,14 @@ data class AppSettings(
     val lyricsFontScale: Int = 1, // 0=کوچک, 1=متوسط, 2=بزرگ, 3=خیلی بزرگ
 )
 
+/** Unsaved recording workspace kept on disk so an interrupted session is restored on next launch. */
+@Serializable
+data class DraftState(
+    val lyrics: String = "",
+    val beatName: String? = null,
+    val segments: List<VocalSegment> = emptyList(),
+)
+
 @Serializable
 data class PersistedState(
     val takes: List<Take> = emptyList(),

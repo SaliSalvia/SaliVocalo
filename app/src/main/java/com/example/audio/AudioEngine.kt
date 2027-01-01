@@ -22,11 +22,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -138,23 +140,40 @@ class AudioEngine(private val context: Context) {
             String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
             String(bytes, 8, 4, Charsets.US_ASCII) == "WAVE"
         ) {
-            val wav = decodeWav(bytes)
-            val resampled = Array(min(2, wav.channels.size)) { c ->
-                resampleLinear(wav.channels[c], wav.sampleRate, STUDIO_SAMPLE_RATE)
+            val wav = runCatching { decodeWav(bytes) }.getOrNull()
+            if (wav != null) {
+                val resampled = Array(min(2, wav.channels.size)) { c ->
+                    resampleLinear(wav.channels[c], wav.sampleRate, STUDIO_SAMPLE_RATE)
+                }
+                return@withContext PcmAudio(STUDIO_SAMPLE_RATE, resampled)
             }
-            return@withContext PcmAudio(STUDIO_SAMPLE_RATE, resampled)
+            // Unusual / compressed WAV: fall through to the platform decoder.
         }
 
         val tempFile = File.createTempFile("decode_", ".audio", context.cacheDir)
         try {
             tempFile.writeBytes(bytes)
-            decodeWithMediaCodec(tempFile)
+            withTimeout(300_000) { decodeWithMediaCodec(tempFile) }
         } finally {
             tempFile.delete()
         }
     }
 
-    private fun decodeWithMediaCodec(file: File): PcmAudio {
+    /** Growable float array used to collect decoded PCM without holding a second byte copy of the song. */
+    private class FloatBuilder(capacity: Int = 1 shl 15) {
+        private var data = FloatArray(capacity)
+        var size = 0
+            private set
+
+        fun add(v: Float) {
+            if (size == data.size) data = data.copyOf(data.size * 2)
+            data[size++] = v
+        }
+
+        fun toArray(): FloatArray = data.copyOf(size)
+    }
+
+    private suspend fun decodeWithMediaCodec(file: File): PcmAudio {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -176,19 +195,21 @@ class AudioEngine(private val context: Context) {
             extractor.selectTrack(audioTrack)
             val mime = format.getString(MediaFormat.KEY_MIME)!!
             var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            var channelCount = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var channelCount = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
 
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(format, null, null, 0)
             codec.start()
 
-            val pcmStream = ByteArrayOutputStream(1024 * 256)
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
             var isFloatPcm = false
+            var builders: Array<FloatBuilder>? = null
+            var outChannels = 0
 
             while (!outputDone) {
+                currentCoroutineContext().ensureActive()
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(10_000)
                     if (inIdx >= 0) {
@@ -209,10 +230,24 @@ class AudioEngine(private val context: Context) {
                     outIdx >= 0 -> {
                         val outBuf = codec.getOutputBuffer(outIdx)
                         if (outBuf != null && info.size > 0) {
-                            val chunk = ByteArray(info.size)
-                            outBuf.position(info.offset)
-                            outBuf.get(chunk)
-                            pcmStream.write(chunk)
+                            if (builders == null) {
+                                outChannels = min(2, channelCount)
+                                builders = Array(outChannels) { FloatBuilder() }
+                            }
+                            val bytesPerSample = if (isFloatPcm) 4 else 2
+                            val frameBytes = bytesPerSample * channelCount
+                            val frames = info.size / frameBytes
+                            if (frames > 0) {
+                                val bb = outBuf.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+                                bb.position(info.offset)
+                                bb.limit(info.offset + frames * frameBytes)
+                                for (f in 0 until frames) {
+                                    for (c in 0 until channelCount) {
+                                        val sample = if (isFloatPcm) bb.float else bb.short.toFloat() / 32768f
+                                        if (c < outChannels) builders!![c].add(sample)
+                                    }
+                                }
+                            }
                         }
                         codec.releaseOutputBuffer(outIdx, false)
                         if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -222,29 +257,16 @@ class AudioEngine(private val context: Context) {
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val outFormat = codec.outputFormat
                         sampleRate = outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        channelCount = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        channelCount = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
                         isFloatPcm = outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
                             outFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
                     }
                 }
             }
 
-            val rawBytes = pcmStream.toByteArray()
-            val outChannels = min(2, max(1, channelCount))
-            val byteBuf = ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN)
-            val bytesPerSample = if (isFloatPcm) 4 else 2
-            val frames = rawBytes.size / (bytesPerSample * channelCount)
-            val channels = Array(outChannels) { FloatArray(frames) }
-
-            for (i in 0 until frames) {
-                for (c in 0 until channelCount) {
-                    val sample = if (isFloatPcm) byteBuf.float else byteBuf.short.toFloat() / 32768f
-                    if (c < outChannels) channels[c][i] = sample
-                }
-            }
-
+            val built = builders ?: throw IllegalArgumentException("No audio decoded")
             val resampled = Array(outChannels) { c ->
-                resampleLinear(channels[c], sampleRate, STUDIO_SAMPLE_RATE)
+                resampleLinear(built[c].toArray(), sampleRate, STUDIO_SAMPLE_RATE)
             }
             return PcmAudio(STUDIO_SAMPLE_RATE, resampled)
         } finally {
@@ -363,7 +385,10 @@ class AudioEngine(private val context: Context) {
                         pos += written / 2
 
                         if (hasPreRoll && !isCapturing.get()) {
-                            val remainingSamples = punchInSample - pos
+                            // Use the playback head (frames actually played) instead of queued frames
+                            // so the punch-in capture starts closer to what the singer hears.
+                            val played = previewStartSample + (track.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
+                            val remainingSamples = punchInSample - played
                             if (remainingSamples > 0) {
                                 onCountdown(remainingSamples.toDouble() / sampleRate)
                             } else {
@@ -392,7 +417,19 @@ class AudioEngine(private val context: Context) {
         }
 
         // Start microphone immediately so hardware buffers warm up smoothly during pre-roll.
-        record.startRecording()
+        try {
+            record.startRecording()
+        } catch (t: Throwable) {
+            // Never leave the monitor playback running or the microphone unreleased.
+            isActiveSession.set(false)
+            monitorJob?.cancel()
+            scope.cancel()
+            try {
+                record.release()
+            } catch (_: Exception) {
+            }
+            throw t
+        }
         if (!hasPreRoll) {
             onCountdown(null)
             withContext(Dispatchers.Main) { onRecordingStarted() }
@@ -420,7 +457,7 @@ class AudioEngine(private val context: Context) {
                         lastMeterPush = now
                         onLevel(levelOf(floatChunk))
                     }
-                } else if (read < 0) {
+                } else {
                     delay(8)
                 }
             }
@@ -464,19 +501,29 @@ class AudioEngine(private val context: Context) {
         }
     }
 
-    /** Creates a live stereo mix buffer combining beat + stitched vocal for instant full-song preview. */
-    fun buildPreviewMix(beat: PcmAudio?, vocal: FloatArray, startSample: Int = 0): PcmAudio {
+    /**
+     * Creates a live stereo mix buffer combining beat + vocal for instant preview playback.
+     * [vocal] always starts at timeline sample [startSample]; [lengthSamples] limits the preview
+     * (used for single-segment previews), otherwise the mix runs to the end of the beat/vocal.
+     */
+    fun buildPreviewMix(
+        beat: PcmAudio?,
+        vocal: FloatArray,
+        startSample: Int = 0,
+        lengthSamples: Int? = null,
+    ): PcmAudio {
         val beatL = beat?.channels?.getOrNull(0)
         val beatR = beat?.channels?.getOrNull(1) ?: beatL
-        val len = max(beatL?.size ?: 0, vocal.size) - startSample
+        val start = max(0, startSample)
+        val len = lengthSamples ?: (max(beatL?.size ?: 0, start + vocal.size) - start)
         val safeLen = max(0, len)
         val outL = FloatArray(safeLen)
         val outR = FloatArray(safeLen)
         for (i in 0 until safeLen) {
-            val t = startSample + i
-            val v = if (t in vocal.indices) vocal[t] else 0f
-            val bl = if (beatL != null && t in beatL.indices) beatL[t] * 0.72f else 0f
-            val br = if (beatR != null && t in beatR.indices) beatR[t] * 0.72f else bl
+            val timeline = start + i
+            val v = if (i < vocal.size) vocal[i] else 0f
+            val bl = if (beatL != null && timeline < beatL.size) beatL[timeline] * 0.72f else 0f
+            val br = if (beatR != null && timeline < beatR.size) beatR[timeline] * 0.72f else bl
             outL[i] = (v + bl).coerceIn(-1f, 1f)
             outR[i] = (v + br).coerceIn(-1f, 1f)
         }

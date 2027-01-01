@@ -1,8 +1,40 @@
+import java.util.Base64
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// Stable fallback signing key (decoded from debug.keystore.base64) so CI releases and local
+// debug builds keep one signature and each new APK updates over the previous install.
+// For a private store key, define KEYSTORE_PATH / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD
+// (the GitHub workflow fills these from repository secrets).
+val fallbackKeystoreB64 = rootProject.file("debug.keystore.base64")
+val fallbackKeystore = layout.buildDirectory.file("keystore/fallback.p12").get().asFile
+val fallbackKeystoreReady: Boolean = run {
+    if (!fallbackKeystoreB64.exists()) return@run false
+    try {
+        val bytes = Base64.getMimeDecoder().decode(fallbackKeystoreB64.readText())
+        fallbackKeystore.parentFile?.mkdirs()
+        if (!fallbackKeystore.exists() || !fallbackKeystore.readBytes().contentEquals(bytes)) {
+            fallbackKeystore.writeBytes(bytes)
+        }
+        true
+    } catch (_: Exception) {
+        false
+    }
+}
+
+val envKeystorePath: String? = System.getenv("KEYSTORE_PATH")
+val envKeystorePassword: String? = System.getenv("KEYSTORE_PASSWORD")
+val envKeyAlias: String? = System.getenv("KEY_ALIAS")
+val envKeyPassword: String? = System.getenv("KEY_PASSWORD")
+val customKeystoreReady = !envKeystorePath.isNullOrBlank() &&
+    file(envKeystorePath).exists() &&
+    !envKeystorePassword.isNullOrBlank() &&
+    !envKeyAlias.isNullOrBlank() &&
+    !envKeyPassword.isNullOrBlank()
 
 android {
     namespace = "com.example"
@@ -12,39 +44,26 @@ android {
         applicationId = "com.aistudio.salviavocalo.qrvxmk"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
-        getByName("debug") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
-        create("release") {
-            val keystorePath = System.getenv("KEYSTORE_PATH")
-            val ksPassword = System.getenv("KEYSTORE_PASSWORD")
-            val kAlias = System.getenv("KEY_ALIAS")
-            val kPassword = System.getenv("KEY_PASSWORD")
-            if (!keystorePath.isNullOrBlank() &&
-                file(keystorePath).exists() &&
-                !ksPassword.isNullOrBlank() &&
-                !kAlias.isNullOrBlank() &&
-                !kPassword.isNullOrBlank()
-            ) {
-                storeFile = file(keystorePath)
-                storePassword = ksPassword
-                keyAlias = kAlias
-                keyPassword = kPassword
-            } else {
-                storeFile = file("${rootDir}/debug.keystore")
-                storePassword = "android"
-                keyAlias = "androiddebugkey"
-                keyPassword = "android"
+        if (customKeystoreReady) {
+            create("release") {
+                storeFile = file(envKeystorePath!!)
+                storePassword = envKeystorePassword
+                keyAlias = envKeyAlias
+                keyPassword = envKeyPassword
+            }
+        } else if (fallbackKeystoreReady) {
+            create("release") {
+                storeFile = fallbackKeystore
+                storePassword = "salviavocalo"
+                keyAlias = "salviavocalo"
+                keyPassword = "salviavocalo"
             }
         }
     }
@@ -53,14 +72,15 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
         debug {
-            signingConfig = signingConfigs.getByName("debug")
+            // Share the stable key so debug and release builds update over each other cleanly.
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 

@@ -118,6 +118,13 @@ fun ProcessingScreen(
             )
 
             Spacer(modifier = Modifier.height(8.dp))
+            if (store.ready && take == null) {
+                Text(
+                    text = stringResource(R.string.take_missing_record),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Text(
                 text = stringResource(if (failed) R.string.processing_failed else R.string.processing_intro),
                 style = MaterialTheme.typography.bodyMedium,

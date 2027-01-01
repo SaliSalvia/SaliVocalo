@@ -33,6 +33,7 @@
     <string name="record_start_error">ضبط شروع نشد. دوباره امتحان کنید.</string>
     <string name="record_too_short">تکه خیلی کوتاه بود. دوباره ضبط کنید.</string>
     <string name="record_save_error">برداشت ذخیره نشد. دوباره ضبط کنید.</string>
+    <string name="record_load_error">این برداشت باز نشد. دوباره از فهرست برداشت‌ها امتحان کنید.</string>
     <string name="record_status_recording">در حال ضبط</string>
     <string name="record_status_preroll_format">پیش‌نیاز · %1$s ثانیه تا شروع ضبط…</string>
     <string name="record_status_saving">در حال ذخیره</string>

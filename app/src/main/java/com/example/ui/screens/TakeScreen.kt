@@ -113,7 +113,6 @@ fun TakeScreen(
     var mp3Progress by remember { mutableStateOf<Float?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
     var player by remember { mutableStateOf<DualPlayer?>(null) }
-    var masterAudio by remember { mutableStateOf<PcmAudio?>(null) }
 
     val lag = take?.lag ?: 0
 
@@ -126,7 +125,6 @@ fun TakeScreen(
                 return@LaunchedEffect
             }
             val (after, before) = loaded
-            masterAudio = after
             beforePeaks = computePeaks(before.channels, WAVE_BARS)
             player?.dispose()
             player = viewModel.createDualPlayer(listOf(after, before)) {
@@ -231,7 +229,6 @@ fun TakeScreen(
                     takeId = take.id,
                     title = take.title,
                     kind = kind,
-                    master = masterAudio,
                     hasMp3 = take.hasMp3,
                     onMp3Progress = { p -> mp3Progress = p },
                 )

@@ -97,6 +97,7 @@ private fun SalviaVocaloApp(
 
     val undoLabel = stringResource(R.string.studio_undo)
     val deletedFormat = stringResource(R.string.studio_deleted_format)
+    val takeFallbackTitle = stringResource(R.string.take_fallback_title)
 
     fun showDeleteToast(takeId: String, title: String) {
         val undo = viewModel.deleteTake(takeId)
@@ -109,6 +110,9 @@ private fun SalviaVocaloApp(
             )
             if (result == SnackbarResult.ActionPerformed) {
                 undo()
+            } else {
+                // Undo window is over: now the take's audio files can be removed.
+                viewModel.purgeDeletedTake(takeId)
             }
         }
     }
@@ -171,7 +175,7 @@ private fun SalviaVocaloApp(
                         }
                     },
                     onDelete = { id ->
-                        val title = store.takes.firstOrNull { it.id == id }?.title ?: "برداشت"
+                        val title = store.takes.firstOrNull { it.id == id }?.title ?: takeFallbackTitle
                         showDeleteToast(id, title)
                         navController.navigate(StudioRoute) {
                             popUpTo(0)
@@ -197,7 +201,7 @@ private fun SalviaVocaloApp(
                         }
                     },
                     onDelete = { id ->
-                        val title = store.takes.firstOrNull { it.id == id }?.title ?: "برداشت"
+                        val title = store.takes.firstOrNull { it.id == id }?.title ?: takeFallbackTitle
                         showDeleteToast(id, title)
                         navController.navigate(StudioRoute) {
                             popUpTo(0)

@@ -59,7 +59,6 @@ data class PipelineInput(
 }
 
 data class PipelineResult(
-    val wav: ByteArray,
     val channels: Array<FloatArray>,
     val lag: Int,
     val lufs: Double,
@@ -286,17 +285,15 @@ suspend fun runPipeline(
     }
     report(StageId.MASTER, StageState.DONE, 1f)
 
-    // 7. Export 24-bit WAV & waveform peaks.
+    // 7. Export waveform peaks. The 24-bit WAV is streamed straight to disk by the caller.
     report(StageId.EXPORT, StageState.RUNNING, 0f)
     yield()
-    val wav = encodeWav24(channels, sampleRate)
-    report(StageId.EXPORT, StageState.RUNNING, 0.8f)
+    report(StageId.EXPORT, StageState.RUNNING, 0.5f)
     yield()
     val peaks = computePeaks(channels, WAVE_BARS)
     report(StageId.EXPORT, StageState.DONE, 1f)
 
     return PipelineResult(
-        wav = wav,
         channels = channels,
         lag = lag,
         lufs = measured.lufs,

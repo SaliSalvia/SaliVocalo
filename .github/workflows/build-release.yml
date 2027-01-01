@@ -50,30 +50,25 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release.keystore"
-            echo "path=${{ runner.temp }}/release.keystore" >> "$GITHUB_OUTPUT"
-            echo "store_password=$KEYSTORE_PASSWORD" >> "$GITHUB_OUTPUT"
-            echo "key_alias=$KEY_ALIAS" >> "$GITHUB_OUTPUT"
-            echo "key_password=$KEY_PASSWORD" >> "$GITHUB_OUTPUT"
+            {
+              echo "path=${{ runner.temp }}/release.keystore"
+              echo "store_password=$KEYSTORE_PASSWORD"
+              echo "key_alias=$KEY_ALIAS"
+              echo "key_password=$KEY_PASSWORD"
+            } >> "$GITHUB_OUTPUT"
             echo "Using custom release keystore from GitHub Secrets."
           else
-            # Keep debug.keystore present so both debug tests and fallback release signing share one stable signature.
-            if [ ! -f "${GITHUB_WORKSPACE}/debug.keystore" ]; then
-              if [ -f "${GITHUB_WORKSPACE}/debug.keystore.base64" ]; then
-                tr -d '\r\n' < "${GITHUB_WORKSPACE}/debug.keystore.base64" | base64 --decode > "${GITHUB_WORKSPACE}/debug.keystore"
-                echo "Decoded persistent debug.keystore from debug.keystore.base64."
-              else
-                keytool -genkeypair -noprompt \
-                  -keystore "${GITHUB_WORKSPACE}/debug.keystore" \
-                  -storepass android -keypass android \
-                  -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
-                  -dname "CN=SalviaVocalo,O=Local,C=IR"
-                echo "Generated fallback keystore."
-              fi
+            if [ ! -f "${GITHUB_WORKSPACE}/debug.keystore.base64" ]; then
+              echo "::error::debug.keystore.base64 is missing; cannot produce a stably signed APK."
+              exit 1
             fi
-            echo "path=${GITHUB_WORKSPACE}/debug.keystore" >> "$GITHUB_OUTPUT"
-            echo "store_password=android" >> "$GITHUB_OUTPUT"
-            echo "key_alias=androiddebugkey" >> "$GITHUB_OUTPUT"
-            echo "key_password=android" >> "$GITHUB_OUTPUT"
+            {
+              echo "path="
+              echo "store_password="
+              echo "key_alias="
+              echo "key_password="
+            } >> "$GITHUB_OUTPUT"
+            echo "Using the repository's stable fallback signing key (debug.keystore.base64)."
           fi
 
       - name: Run DSP Unit Tests
