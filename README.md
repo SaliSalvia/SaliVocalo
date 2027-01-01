@@ -1,24 +1,30 @@
-# Android App Builder
+# SalviaVocalo
 
-Build me an Android app :
+اپلیکیشن اندروید (Kotlin + Jetpack Compose) برای ضبط، تصفیه و مسترینگ کاملاً آفلاین ووکال — بدون اینترنت و بدون هیچ دانلود اضافی پس از نصب.
 
-This project was built with [Lovable](https://lovable.dev).
+## ویژگی‌های کلیدی
+- **کاملاً آفلاین و خصوصی**: هیچ مجوز اینترنتی (`INTERNET`) در برنامه وجود ندارد؛ تمام ضبط‌ها، تکه‌ها، شعرها و فایل‌های مسترشده فقط روی گوشی ذخیره می‌شوند.
+- **حالت پلاس داخلی (بدون نیاز به دانلود)**: موتور DSP استودیویی پیش‌فرض داخل همان APK:
+  - هم‌ترازی دقیق نمونه (بازهٔ جست‌وجوی ۳۰ ثانیه در حالت پلاس)
+  - فیلتر نشتی تطبیقی ۱۲ تپ +residual Wiener
+  - نویزگیر طیفی تصمیم‌محور (Ephraim-Malah / Wiener) و کاهش طنین اتاق
+  - زنجیرهٔ ووکال استودیویی: اکسپندر نرم، دی‌اسر دوباندی، کمپرسور دو‌مرحله‌ای، گرمای آنالوگ موازی، و ریورب پلیت استریو
+  - میکس با داکینگ پویای بیت، عرض استریوی ایمن در مونو، گلو کمپرسور مستر، و مهار قله‌های واقعی (−۱ dBTP)
+- **بهینه‌سازی برای Redmi Note 14 Pro 4G**:
+  - انتخاب خودکار منبع میکروفون خام (`UNPROCESSED` ← `VOICE_RECOGNITION` ← `MIC`) برای دور زدن AGC در HyperOS
+  - اولویت صوتی بلادرنگ (`THREAD_PRIORITY_URGENT_AUDIO`) و پخش با تأخیر کم (`PERFORMANCE_MODE_LOW_LATENCY`)
+- **پنجرهٔ متن شعر (تله‌پرامپتر)**: چسباندن متن از کلیپ‌بورد، نمایش و اسکرول آزاد در تمام طول ضبط و پیش‌نیاز، بزرگ‌نمایی پنجره، تغییر اندازهٔ فونت، و اسکرول خودکار اختیاری. متن شعر همراه هر برداشت ذخیره می‌شود.
+- **ضبط چندتکه‌ای و بازخوانی انتخابی**:
+  - ذخیرهٔ مستقل هر تکه (مثلاً ۰:۰۰ تا ۰:۳۰)
+  - ادامهٔ ضبط با پیش‌نیاز قابل تنظیم (۳، ۵ یا ۸ ثانیه) همراه با پخش هم‌زمان بیت و صدای ضبط‌شدهٔ قبلی و شمارش معکوس
+  - پیش‌نمایش کل آهنگ یا هر تکه، و **بازخوانی انتخابی** فقط همان تکه روی جایگاه دقیق خود روی بیت
+  - دوخت نهایی تکه‌ها با crossfade هم‌توان ۲۵ میلی‌ثانیه و امکان بازگشت به صفحهٔ ویرایش تکه‌ها از صفحهٔ برداشت
+- **خروجی استودیویی**: WAV ۲۴ بیت بی‌افت و MP3 ۳۲۰ کیلوبیت (انکودر خالص درون‌برنامه‌ای).
 
-## Build with Lovable
+## ساخت خودکار Release APK در GitHub Actions
+وورک‌فلوی `.github/workflows/build-release.yml` با هر push به شاخهٔ `main` یا تگ `v*`:
+1. تست‌های واحد DSP را اجرا می‌کند (`:app:testDebugUnitTest`).
+2. فایل `SalviaVocalo-release.apk` را با بهینه‌سازی R8 و shrinkResources می‌سازد.
+3. فایل APK را هم به‌عنوان Artifact و هم در بخش **Releases** گیت‌هاب منتشر می‌کند.
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/42ed874f-ae3c-4a8e-bba8-4e39c019d4b6).
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
-
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
-
-```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
-```
+برای امضای کلید اختصاصی خودتان، می‌توانید Secretهای اختیاری `KEYSTORE_BASE64`، `KEYSTORE_PASSWORD`، `KEY_ALIAS` و `KEY_PASSWORD` را در تنظیمات مخزن تعریف کنید؛ در غیر این صورت از `debug.keystore` برای ساخت APK قابل نصب استفاده می‌شود.
